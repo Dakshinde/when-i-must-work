@@ -1,4 +1,8 @@
-from fastapi import FastAPI
+from fastapi import FastAPI, Depends
+from sqlalchemy import text
+from sqlalchemy.orm import Session
+
+from app.db.database import get_db
 
 app = FastAPI(
     title="When I Must Work",
@@ -9,12 +13,13 @@ app = FastAPI(
 
 @app.get("/")
 def root():
-    return {
-        "message": "When I Must Work API is running",
-        "status": "healthy",
-    }
+    return {"message": "When I Must Work API is running"}
 
 
 @app.get("/health")
-def health_check():
-    return {"status": "ok"}
+def health_check(db: Session = Depends(get_db)):
+    db.execute(text("SELECT 1"))
+    return {
+        "status": "healthy",
+        "database": "connected"
+    }
