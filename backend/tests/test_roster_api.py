@@ -3,6 +3,9 @@ from fastapi.testclient import TestClient
 from app.db.database import get_db
 from app.main import app
 from app.models import Roster, RosterEntry
+from app.services.scheduling.roster_generation import (
+    RosterGenerationInProgressError,
+)
 
 
 def _client(db_session):
@@ -61,6 +64,32 @@ def test_generate_roster_api_rejects_published_period(db_session):
     assert response.status_code == 409
     assert "published roster already exists" in response.json()["detail"]
     assert published.status == "Published"
+
+
+def test_generate_roster_api_returns_conflict_when_generation_is_in_progress(
+    db_session, monkeypatch
+):
+    year = _unused_year(db_session)
+
+    def reject_generation(*args, **kwargs):
+        raise RosterGenerationInProgressError(
+            f"A roster is already being generated for {year}-01; please retry shortly."
+        )
+
+    monkeypatch.setattr(
+        "app.api.routes.rosters.generate_monthly_roster", reject_generation
+    )
+    client = _client(db_session)
+    try:
+        response = client.post(
+            "/api/v1/rosters/generate",
+            json={"year": year, "month": 1},
+        )
+    finally:
+        app.dependency_overrides.pop(get_db, None)
+
+    assert response.status_code == 409
+    assert "already being generated" in response.json()["detail"]
 
 
 def test_generate_roster_api_rejects_invalid_month():

@@ -5,6 +5,7 @@ from app.db.database import get_db
 from app.schemas.roster import RosterGenerationRequest, RosterGenerationResponse
 from app.services.scheduling.roster_generation import (
     PublishedRosterError,
+    RosterGenerationInProgressError,
     generate_monthly_roster,
 )
 
@@ -26,6 +27,8 @@ def generate_roster(
             db, year=payload.year, month=payload.month
         )
     except PublishedRosterError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+    except RosterGenerationInProgressError as error:
         raise HTTPException(status_code=409, detail=str(error)) from error
 
     coverage_gaps = sum(

@@ -1,7 +1,7 @@
 from calendar import monthrange
 from datetime import date
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.models import BrandProcess, Employee, PublicHoliday, Roster
@@ -68,3 +68,8 @@ def get_rosters_for_period(
         .with_for_update()
     )
     return list(db.scalars(statement).all())
+
+
+def try_lock_roster_period(db: Session, *, year: int, month: int) -> bool:
+    statement = select(func.pg_try_advisory_xact_lock(year, month))
+    return bool(db.scalar(statement))

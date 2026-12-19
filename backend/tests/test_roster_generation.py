@@ -3,7 +3,9 @@ from uuid import uuid4
 
 import pytest
 from sqlalchemy import text
+from sqlalchemy.orm import Session
 
+from app.db.database import engine
 from app.models import (
     Assignment,
     Brand,
@@ -19,8 +21,10 @@ from app.models import (
     ValidationIssue,
     WeeklyOff,
 )
+from app.repositories import roster_repository
 from app.services.scheduling.roster_generation import (
     PublishedRosterError,
+    RosterGenerationInProgressError,
     generate_monthly_roster,
 )
 
@@ -266,6 +270,58 @@ def test_regeneration_versions_supersedes_draft_and_preserves_old_entries(db_ses
     assert second_entry.brand_process_id == brand_processes[0].id
 
 
+def test_repeated_generation_preserves_allocation_order_and_assignments(db_session):
+    create_world(
+        db_session,
+        employee_count=3,
+        configurations=[{}, {}],
+        assignments={0: (0, 1), 1: (0, 1), 2: (0, 1)},
+    )
+
+    first_roster = generate_monthly_roster(db_session, year=2027, month=1)
+    second_roster = generate_monthly_roster(db_session, year=2027, month=1)
+
+    def allocation_signature(roster):
+        return sorted(
+            (
+                entry.work_date,
+                entry.employee.employee_code,
+                (
+                    entry.brand_process.brand.name,
+                    entry.brand_process.process.code,
+                )
+                if entry.brand_process is not None
+                else None,
+                entry.status,
+            )
+            for entry in roster.entries
+        )
+
+    first_allocations = allocation_signature(first_roster)
+    second_allocations = allocation_signature(second_roster)
+
+    assert first_allocations == second_allocations
+
+
+def test_roster_period_lock_rejects_another_transaction(db_session):
+    assert roster_repository.try_lock_roster_period(
+        db_session, year=2027, month=1
+    )
+
+    with engine.connect() as connection:
+        competing_session = Session(bind=connection)
+        try:
+            assert not roster_repository.try_lock_roster_period(
+                competing_session, year=2027, month=1
+            )
+            assert roster_repository.try_lock_roster_period(
+                competing_session, year=2027, month=2
+            )
+        finally:
+            competing_session.rollback()
+            competing_session.close()
+
+
 def test_published_roster_cannot_be_replaced(db_session):
     employees, _ = create_world(db_session)
     published = Roster(year=2027, month=1, version=1, status="Published")
@@ -287,6 +343,22 @@ def test_published_roster_cannot_be_replaced(db_session):
     assert published.status == "Published"
     assert db_session.query(Roster).filter_by(year=2027, month=1).count() == 1
     assert db_session.query(RosterEntry).filter_by(roster_id=published.id).count() == 1
+
+
+def test_generator_rejects_concurrent_generation_for_same_period(
+    db_session, monkeypatch
+):
+    monkeypatch.setattr(
+        roster_repository, "try_lock_roster_period", lambda *args, **kwargs: False
+    )
+
+    with pytest.raises(
+        RosterGenerationInProgressError,
+        match="already being generated for 2027-01",
+    ):
+        generate_monthly_roster(db_session, year=2027, month=1)
+
+    assert db_session.query(Roster).filter_by(year=2027, month=1).count() == 0
 
 
 @pytest.mark.parametrize(("year", "month"), [(2027, 0), (2027, 13), (0, 1)])

@@ -13,6 +13,10 @@ class PublishedRosterError(Exception):
     """Raised when a period already has a published roster version."""
 
 
+class RosterGenerationInProgressError(Exception):
+    """Raised when another request is generating the same roster period."""
+
+
 def _allocate_day(
     brand_processes,
     eligible_employees,
@@ -75,6 +79,14 @@ def generate_monthly_roster(db: Session, *, year: int, month: int) -> Roster:
         days_in_month = monthrange(year, month)[1]
     except (TypeError, ValueError) as error:
         raise ValueError("A valid month and year are required.") from error
+
+    if not roster_repository.try_lock_roster_period(
+        db, year=year, month=month
+    ):
+        raise RosterGenerationInProgressError(
+            f"A roster is already being generated for {year}-{month:02d}; "
+            "please retry shortly."
+        )
 
     previous_rosters = roster_repository.get_rosters_for_period(
         db, year=year, month=month
