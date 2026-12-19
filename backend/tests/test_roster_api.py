@@ -1,0 +1,72 @@
+from fastapi.testclient import TestClient
+
+from app.db.database import get_db
+from app.main import app
+from app.models import Roster, RosterEntry
+
+
+def _client(db_session):
+    def override():
+        yield db_session
+
+    app.dependency_overrides[get_db] = override
+    return TestClient(app)
+
+
+def _unused_year(db_session):
+    for year in range(9999, 8999, -1):
+        if db_session.query(Roster.id).filter_by(year=year, month=1).first() is None:
+            return year
+    raise AssertionError("No unused roster year available for the test.")
+
+
+def test_generate_roster_api_returns_version_and_generation_summary(db_session):
+    year = _unused_year(db_session)
+    client = _client(db_session)
+    try:
+        response = client.post(
+            "/api/v1/rosters/generate",
+            json={"year": year, "month": 1},
+        )
+    finally:
+        app.dependency_overrides.pop(get_db, None)
+
+    assert response.status_code == 201
+    data = response.json()
+    assert data["year"] == year
+    assert data["month"] == 1
+    assert data["version"] == 1
+    assert data["status"] == "Draft"
+    assert data["validation_status"] in {"HAS_ISSUES", "NO_ISSUES"}
+    assert data["summary"]["entries_created"] == db_session.query(
+        RosterEntry
+    ).filter_by(roster_id=data["roster_id"]).count()
+    assert data["summary"]["hard_conflicts"] == 0
+
+
+def test_generate_roster_api_rejects_published_period(db_session):
+    year = _unused_year(db_session)
+    published = Roster(year=year, month=1, version=1, status="Published")
+    db_session.add(published)
+    db_session.flush()
+    client = _client(db_session)
+    try:
+        response = client.post(
+            "/api/v1/rosters/generate",
+            json={"year": year, "month": 1},
+        )
+    finally:
+        app.dependency_overrides.pop(get_db, None)
+
+    assert response.status_code == 409
+    assert "published roster already exists" in response.json()["detail"]
+    assert published.status == "Published"
+
+
+def test_generate_roster_api_rejects_invalid_month():
+    response = TestClient(app).post(
+        "/api/v1/rosters/generate",
+        json={"year": 2027, "month": 13},
+    )
+
+    assert response.status_code == 422

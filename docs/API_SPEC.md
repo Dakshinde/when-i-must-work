@@ -26,6 +26,23 @@
 | PATCH | `/api/v1/employees/{employee_id}` | Update/deactivate employee |
 | GET/POST | `/api/v1/pods` | List/create pods |
 | GET/PATCH | `/api/v1/pods/{pod_id}` | Get/update pod |
+
+### Implemented catalog API behavior
+
+- Brands support list/create/get/update. Brand names are unique; optional colors must be six-digit hexadecimal values (for example `#336699`).
+- Processes support list/create/get/update. Process codes and names are independently unique.
+- Brand-process configurations connect an existing brand and process, require positive `min_staff`, and prevent duplicate pairs.
+- `operating_weekdays` uses Python weekday numbering: Monday `0` through Sunday `6`. Create defaults to all seven days; update replaces the weekday set when the field is supplied. An empty list means the process has no regular operating weekdays.
+- Deactivation is represented by `is_active=false`; records are not hard-deleted, preserving historical roster and assignment references.
+
+### Implemented workforce API behavior
+
+- Employee creation requires `employee_code` and `name`. `pod_id` is optional only when `is_active` is `false`; active employees must belong to a pod.
+- Employee codes and pod names are unique. Duplicate values return `409`.
+- Pod creation requires an existing employee who is not yet assigned to a pod. The service creates the pod, assigns the employee to it, and activates that employee as the initial pod lead in one transaction. This supports the database's circular lead/member relationship without weakening its constraints.
+- To bootstrap the first pod: create an inactive employee, create a pod using that employee's ID as `lead_employee_id`, then create other active employees with that pod's ID.
+- Employee list filters: `pod_id` and `is_active`. Pod and employee endpoints return response schemas rather than raw ORM objects.
+- A current pod lead cannot be moved to another pod until pod leadership is reassigned.
 | GET/POST | `/api/v1/brands` | List/create brands |
 | GET/PATCH | `/api/v1/brands/{brand_id}` | Get/update brand |
 | GET/POST | `/api/v1/processes` | List/create processes |
@@ -69,19 +86,21 @@ Generation response proposal:
 
 ```json
 {
-  "roster_id": "example-id",
+  "roster_id": 1,
   "year": 2027,
   "month": 1,
-  "status": "GENERATED",
-  "validation_status": "HAS_ISSUES",
+  "version": 1,
+  "status": "Draft",
+  "validation_status": "NO_ISSUES",
   "summary": {
     "entries_created": 120,
-    "coverage_gaps": 3,
+    "coverage_gaps": 0,
     "hard_conflicts": 0
   }
 }
 ```
 
+The response includes the generated draft version and reports unresolved coverage gaps.
 IDs and counts above are illustrative, not fixed requirements.
 
 ## 6. Dashboard / schedule queries
@@ -114,3 +133,12 @@ Other initial hard-conflict codes may include `EMPLOYEE_UNAVAILABLE`, `EMPLOYEE_
 - Return validation issues as structured domain output, not HTTP 500 errors.
 - Any edit to roster entries or relevant source data must mark the roster validation as stale until revalidated.
 - Authentication/authorisation is deferred until product requirements establish roles and access needs; do not expose a public production deployment without appropriate protection.
+
+## 4.1 Assignments and availability implementation
+
+- `GET/POST /api/v1/assignments`; `PATCH /api/v1/assignments/{id}`
+- `GET/POST /api/v1/employees/{id}/weekly-offs`; `DELETE /api/v1/employees/{id}/weekly-offs/{weekly_off_id}`
+- `GET/POST /api/v1/availability-exceptions`; `PATCH /api/v1/availability-exceptions/{id}`
+- `GET/POST /api/v1/calendar-exceptions`
+
+Assignment and leave date ranges are inclusive. Only active assignments are eligible; only Approved leave blocks availability. Weekday numbering is Monday=0 through Sunday=6. Comp-off is outside the MVP.

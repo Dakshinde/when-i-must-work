@@ -155,13 +155,14 @@ The Operations Manager is responsible for resolving gaps by changing staffing or
 
 **Status: Confirmed**
 
-The MVP uses three roster statuses:
+The MVP uses four roster statuses:
 
 | Status | Meaning |
 |---|---|
 | Draft | Generated or currently being edited |
 | Validated | Validation has completed with no unresolved mandatory conflicts |
 | Published | The manager has finalised the roster for operational use |
+| Superseded | An older draft version replaced by a newly generated version |
 
 A roster with unresolved mandatory conflicts cannot be marked Validated or Published.
 
@@ -178,7 +179,22 @@ If a manager edits a validated roster, it returns to Draft and must be validated
 4. If mandatory conflicts remain, the roster is Draft and those issues are shown to the manager.
 5. A roster with unresolved mandatory conflicts cannot be Validated or Published.
 
-## 13. Weekly-off allocation
+## 13. Roster regeneration and version history
+
+**Status: Confirmed**
+
+1. The first monthly roster generation creates Version 1 with Draft status.
+2. Regenerating a month creates a new roster version with an incremented version number.
+3. The previous draft is retained in the database and marked as Superseded.
+4. Previous manual edits are not automatically carried into the newly generated version.
+5. Published rosters are never silently overwritten.
+6. Generating a new version after publication requires an explicit manager action.
+7. Superseded rosters and their entries remain available for historical reference.
+8. Each roster version must be identifiable by its month, year and version number.
+
+Superseding a roster must never physically delete the previous roster or its entries.
+
+## 14. Weekly-off allocation
 
 **Status: Confirmed**
 
@@ -188,7 +204,7 @@ If a manager edits a validated roster, it returns to Draft and must be validated
 4. It must not silently override an employee's weekly off to hide a coverage gap.
 5. If the rules cannot all be satisfied, the system flags the resulting gap for the Operations Manager.
 
-## 14. Minimum staffing
+## 15. Minimum staffing
 
 **Status: Confirmed — MVP simplification**
 
@@ -198,7 +214,7 @@ If a manager edits a validated roster, it returns to Draft and must be validated
 
 **Assessment trade-off:** The assessment mentions minimum staffing requirements on specific days. The fixed minimum is a deliberate MVP simplification and should be documented as a limitation.
 
-## 15. Scheduling employees with multiple assignments
+## 16. Scheduling employees with multiple assignments
 
 **Status: Confirmed — simplified approach**
 

@@ -63,12 +63,15 @@ For each date in the selected month and each configured brand/process pair:
 ### 4.2 Eligible supply
 
 For each demand requirement, eligible employees are those who:
-- have an active assignment to that exact brand/process pair;
-- are active employees;
-- are available on the date (not on weekly off, leave, comp-off or applicable holiday/unavailability);
-- have not already been allocated in a way that violates the agreed MVP capacity rule.
 
-**Important unresolved rule:** Whether an employee may cover multiple brand/process requirements on the same date is a capacity/business rule that must be clarified before finalising the generator. Safe MVP default: do not double-book an employee on the same date unless the product owner explicitly approves multi-assignment on the same day.
+- have an active assignment to that exact brand-process pair on the target date;
+- are active employees;
+- are available on the date (not on a configured weekly off or approved leave);
+- have not already been allocated to another brand-process on the same date.
+
+An employee may have multiple active assignments but can be allocated to no more than one brand-process per day.
+
+Pending leave does not block availability. Comp-offs are excluded from the MVP.
 
 ### 4.3 Generation
 
@@ -80,6 +83,13 @@ Use deterministic rule-based scheduling, not an LLM. The generator should:
 - leave unmet demand visible rather than inventing coverage.
 
 The first version should favour explainability and predictable behaviour over advanced optimisation. Any tie-breaking rule (e.g. least-loaded eligible employee, then stable employee ID) must be documented and tested before implementation.
+
+The monthly generator processes dates in calendar order and active brand-process
+configurations in stable ID order. For each date it uses deterministic
+maximum-cardinality matching against the required staffing slots, with eligible
+employees ordered by their monthly assignment count and then employee ID. This
+fills as much demand as possible without double-booking an employee; any
+remaining shortage is recorded as a coverage-gap issue.
 
 ### 4.4 Validation
 
@@ -127,12 +137,52 @@ Use Alembic for schema migrations before the schema begins changing frequently. 
 
 Deploy frontend and backend as separate services and use a managed PostgreSQL instance or an appropriately hosted PostgreSQL service. Configure environment variables in the hosting provider. Exact provider choice is deferred until the MVP works locally.
 
-## 10. Decisions still required before scheduling implementation
+## 10. Confirmed scheduling decisions
 
-1. Same-day employee capacity: can one employee cover more than one brand/process on a date?
-2. Holiday scope: global company holiday, brand-specific closure, employee-specific holiday, or a combination?
-3. Minimum staffing: constant per brand/process or date-specific overrides?
-4. Weekly-off representation: fixed weekday pattern, rotating pattern, or both?
-5. Roster edit semantics: manual edits override generated assignments until regeneration, or does regeneration replace the full month?
+The scheduling implementation must follow the confirmed business rules in `docs/DECISIONS.md`. This section summarises their technical implications.
 
-Do not hide these decisions inside code defaults. Resolve and document them before implementing the scheduling engine.
+### 10.1 Employee capacity
+
+- An employee can have multiple active brand-process assignments.
+- An employee can be allocated to no more than one brand-process per day.
+- Same-day double-booking is a validation conflict.
+
+### 10.2 Operating calendar
+
+- Use the central Indian public holiday calendar.
+- Each brand-process independently determines whether it operates on public holidays.
+- Normal operating weekdays are configured per brand-process.
+- Inactive brand-process combinations do not create staffing demand.
+
+### 10.3 Minimum staffing
+
+- Each active brand-process has one fixed minimum staffing requirement.
+- The requirement applies to every day the brand-process operates.
+- Date-specific and weekday-specific staffing overrides are excluded from the MVP.
+
+### 10.4 Weekly offs and availability
+
+- Weekly offs are configured per employee.
+- Sunday is the common/default weekly off, not a universal rule.
+- Approved leave blocks availability; pending leave does not.
+- The scheduler must not silently override weekly offs or approved leave.
+
+### 10.5 Roster lifecycle and versioning
+
+- The first monthly generation creates Version 1 in Draft status.
+- Regeneration creates a new version with an incremented version number.
+- A previous draft is retained and marked Superseded.
+- Manual edits from an earlier version are not automatically carried into a regenerated version.
+- Published rosters must never be silently overwritten.
+- Generating a replacement after publication requires explicit manager action.
+- Previous versions and their roster entries must remain available for historical reference.
+
+### 10.6 Coverage gaps
+
+- The generator must retain unmet staffing demand as visible coverage gaps.
+- Coverage gaps must identify the affected brand, process, date, required staffing, assigned staffing and a reason where determinable.
+- The system must not invent coverage to satisfy minimum staffing.
+
+### 10.7 Source of truth
+
+`docs/DECISIONS.md` is the authoritative record of confirmed product and scheduling decisions. If this technical summary and the decisions document ever differ, update the technical design to match the confirmed decision.

@@ -1,157 +1,97 @@
-# Logical Database Schema
+# Database Schema
 ## When I Must Work
 
-**Status:** Proposed logical model; final SQLAlchemy columns and constraints follow after business-rule decisions.
+**Status:** Implemented database foundation; scheduling services remain future work.
 
-## 1. Design principles
+All primary keys use PostgreSQL integers. Mutable records use timezone-aware
+`created_at` and `updated_at` timestamps. Foreign keys use `ON DELETE RESTRICT`
+and ORM relationships do not cascade deletes, preserving records referenced by
+rosters and validation history.
 
-- Use relational tables and foreign keys for core workforce entities.
-- Keep brand/process demand separate from employee assignments and availability.
-- Store roster output separately from the rules used to generate it.
-- Use date-based records for leave, comp-off and roster entries.
-- Prefer explicit status fields over deleting records that may be referenced historically.
+## Workforce and demand
 
-## 2. Proposed entities
+- **Pod** has a unique name and a required lead Employee. The lead must belong
+  to that Pod; the database uses a deferred composite foreign key for this
+  circular relationship.
+- **Employee** has a unique employee code, a name, optional email, active state
+  and Pod membership. Active employees must have a Pod.
+- **Brand** has a unique name, optional six-digit hex colour and active state.
+- **Process** has a unique code and name, optional description and active
+  state. Process codes are not limited to the initial catalogue.
+- **BrandProcess** uniquely joins a Brand and Process, stores positive
+  `min_staff`, active state, and `holiday_operating`. Holiday operation is
+  configured per BrandProcess, not per PublicHoliday.
+- **BrandProcessOperatingWeekday** stores each BrandProcess operating weekday
+  as a separate row (`0` Monday through `6` Sunday). An empty set means no
+  weekly operating days have been configured; it does not imply all days.
+- **Assignment** joins one Employee and one BrandProcess over inclusive
+  `start_date` and optional inclusive `end_date` bounds. Identical
+  `(employee_id, brand_process_id, start_date)` records are prohibited, while
+  overlapping assignment periods are allowed.
 
-### Pod
-Represents an internal operational team.
-- `id` (PK)
-- `name` (unique)
-- `lead_employee_id` (nullable FK to Employee; resolve circular relationship carefully)
-- `is_active`
-- timestamps
+## Availability
 
-### Employee
-Represents a workforce member.
-- `id` (PK)
-- `employee_code` (unique)
-- `full_name`
-- `email` (optional; unique if supplied)
-- `pod_id` (FK to Pod, nullable if not assigned)
-- `is_active`
-- timestamps
+- **WeeklyOff** stores one row per employee and weekday. Duplicate weekdays for
+  an employee are prohibited. Roster generation must treat these as hard
+  availability constraints and must not override them silently.
+- **Leave** stores an employee, inclusive date range, status and optional
+  reason. Valid statuses are `Pending`, `Approved`, `Rejected`, and `Cancelled`.
+  Only `Approved` blocks availability; `Leave.blocks_availability` reflects
+  this rule for future availability services.
+- **PublicHoliday** is the centrally managed holiday calendar, unique by date.
+  Brand-specific operation is controlled by `BrandProcess.holiday_operating`.
 
-### Brand
-Represents a D2C client brand.
-- `id` (PK)
-- `name` (unique)
-- `is_active`
-- timestamps
+## Rosters and validation
 
-### Process
-Represents an operational work category, e.g. Customer Support, Retention or NDR.
-- `id` (PK)
-- `name` (unique)
-- `description` (optional)
-- `is_active`
+- **Roster** is a monthly version with unique `(year, month, version)`, positive
+  version, month 1–12, status `Draft`, `Validated`, `Published`, or
+  `Superseded`, and optional generation/publication timestamps.
+- **RosterEntry** stores one employee's daily row in a roster. Unique
+  `(roster_id, employee_id, work_date)` enforces at most one entry per employee
+  per day. `Assigned` entries require a BrandProcess; other supported statuses
+  (`Weekly Off`, `Planned Leave`, `Public Holiday`, `Unassigned`) must have no
+  BrandProcess.
+- **ValidationIssue** belongs to a roster and may reference a roster entry. It
+  stores an issue type, message, `Error`/`Warning` severity and resolution
+  state. Issues are persisted records rather than a separate manually
+  maintained conflict catalogue.
 
-### BrandProcess
-Represents one process operated for one brand; this is the coverage-demand unit.
-- `id` (PK)
-- `brand_id` (FK to Brand)
-- `process_id` (FK to Process)
-- `minimum_staff` (positive integer)
-- `calendar_type` (e.g. `ALL_DAYS`, `EXCEPT_HOLIDAYS`, `SELECTED_WEEKDAYS`)
-- `operating_weekdays` (representation to be chosen: child table or validated array)
-- `is_active`
-- unique constraint on `(brand_id, process_id)` unless multiple service configurations are required
+## Relationships
 
-### Assignment
-Maps an employee to a BrandProcess.
-- `id` (PK)
-- `employee_id` (FK to Employee)
-- `brand_process_id` (FK to BrandProcess)
-- `start_date`, `end_date` (nullable end date)
-- `is_active`
-- unique/overlap rule to prevent duplicate active assignments for the same employee and pair
-
-### EmployeeWeeklyOff
-Represents an employee's recurring weekly-off pattern.
-- `id` (PK)
-- `employee_id` (FK to Employee)
-- `weekday` (standardised integer/enum)
-- `effective_from`, `effective_to`
-- optional `pattern_group` if rotating patterns are approved
-
-### AvailabilityException
-Represents date-specific employee unavailability.
-- `id` (PK)
-- `employee_id` (FK to Employee)
-- `date`
-- `type` (`LEAVE`, `COMP_OFF`, or other approved employee-specific unavailability)
-- `reason` (optional)
-- `status` if requests/approval are later required; MVP may store confirmed exceptions only
-
-### Holiday / CalendarException
-Represents a holiday or closure with explicit scope.
-- `id` (PK)
-- `date`
-- `name`
-- `scope_type` (e.g. `GLOBAL`, `BRAND`, `BRAND_PROCESS`)
-- `brand_id` (nullable FK)
-- `brand_process_id` (nullable FK)
-
-This entity models operating closures. It must not automatically imply an employee weekly off.
-
-### Roster
-Represents one generated roster version for a month.
-- `id` (PK)
-- `year`, `month`
-- `status` (e.g. `DRAFT`, `GENERATED`, `REVIEWED`, `PUBLISHED` if publishing is implemented)
-- `generated_at`
-- `validation_status` (`NOT_RUN`, `VALID`, `HAS_ISSUES`, `STALE`)
-- optional `created_by` when user identity exists
-
-### RosterEntry
-Represents an employee scheduled for a BrandProcess on a date.
-- `id` (PK)
-- `roster_id` (FK to Roster)
-- `employee_id` (FK to Employee)
-- `brand_process_id` (FK to BrandProcess)
-- `work_date`
-- `source` (`GENERATED`, `MANUAL`)
-- timestamps
-
-### ValidationIssue (optional persisted snapshot)
-Stores validation output for a roster version/run if historical review is needed.
-- `id` (PK)
-- `roster_id` (FK to Roster)
-- `issue_code`
-- `severity`
-- `work_date`
-- `brand_process_id` (nullable FK)
-- `employee_id` (nullable FK)
-- `required_count`, `scheduled_count`, `shortage` (nullable as applicable)
-- `message`
-
-For a very small MVP, validation issues may initially be computed and returned without a separate table. Persist them only if the UI needs history/audit.
-
-## 3. Relationship summary
-
-- Pod 1—many Employees.
-- Brand 1—many BrandProcesses.
-- Process 1—many BrandProcesses.
+- Pod 1—many Employees; each Pod has one existing Employee as lead.
+- Brand 1—many BrandProcesses; Process 1—many BrandProcesses.
 - Employee many—many BrandProcesses through Assignment.
-- Employee 1—many EmployeeWeeklyOff records.
-- Employee 1—many AvailabilityExceptions.
-- Roster 1—many RosterEntries.
-- Employee 1—many RosterEntries.
-- BrandProcess 1—many RosterEntries.
+- Employee 1—many WeeklyOffs, Leaves, Assignments and RosterEntries.
+- BrandProcess 1—many Assignments and RosterEntries; 1—many operating weekdays.
+- Roster 1—many RosterEntries and ValidationIssues.
+- RosterEntry 1—many ValidationIssues.
 
-## 4. Important constraints and indexes
+## Database constraints
 
-- `minimum_staff > 0`.
-- Foreign keys must reference existing records.
-- A roster entry must not duplicate the same `(roster_id, employee_id, brand_process_id, work_date)` tuple.
-- Index roster entries by `(roster_id, work_date)`, `(employee_id, work_date)` and `(brand_process_id, work_date)`.
-- Index availability exceptions by `(employee_id, date)`.
-- Ensure assignment effective dates are valid (`end_date` is null or not before `start_date`).
-- Enforce employee same-day capacity in service logic unless a stronger database design is adopted.
+- Unique business keys: employee code, Pod name, Brand name, Process code/name,
+  BrandProcess pair, employee/weekday, holiday date, roster version,
+  employee/BrandProcess/assignment start, and roster/employee/work date.
+- Check constraints enforce positive staffing, valid weekdays, valid assignment
+  and leave date ranges, roster month/year/version and statuses, entry
+  status/BrandProcess consistency, and allowed leave/issue statuses.
+- Assignment date-range overlap is intentionally not constrained. Multiple
+  assignments are eligibility records; the roster-entry unique key controls
+  actual daily scheduling capacity.
 
-## 5. Deliberately not modelled in MVP
+## Rules left to future services
 
-Customer tickets, customers, orders, channel-specific skills, payroll, shift start/end times, notifications and complex approval workflows.
-
-## 6. Open schema decisions
-
-Before implementing migrations, resolve the same-day employee capacity rule, holiday scope, weekday-pattern representation, minimum-staff date overrides and roster regeneration/edit behaviour. Avoid adding optional tables until a requirement needs them.
+- A WeeklyOff row makes that employee unavailable on that weekday; only
+  approved Leave blocks dates; PublicHoliday behavior combines the central
+  calendar with each BrandProcess's `holiday_operating` setting.
+- Assignment eligibility uses inclusive date bounds and active state.
+- Roster lifecycle transitions must be enforced by services. Editing a
+  Validated roster returns it to Draft; a Published roster/version must not be
+  silently overwritten. New versions preserve previous roster history.
+- Publication is blocked by unresolved `Error` issues; `Warning` issues are
+  non-blocking. The schema stores severity and resolution but does not perform
+  publication decisions.
+- Coverage gaps are emitted as validation issues and do not prevent creating a
+  Draft roster. The schema does not generate rosters or calculate coverage.
+- The schema does not require `ValidationIssue.roster_entry_id` to reference an
+  entry from the same roster as `roster_id`; keep these references consistent
+  in the future validation service.
