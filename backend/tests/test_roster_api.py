@@ -446,3 +446,111 @@ def test_publish_roster_with_unresolved_error_returns_409(db_session):
         app.dependency_overrides.pop(get_db, None)
 
     assert response.status_code == 409
+
+def test_get_monthly_roster_returns_latest_version(db_session):
+    employee1, employee2, brand_process = _create_edit_test_data(db_session)
+    year = _unused_year(db_session)
+
+    old_roster = Roster(
+        year=year, month=1, version=1, status="Superseded"
+    )
+    latest_roster = Roster(
+        year=year, month=1, version=2, status="Draft"
+    )
+    db_session.add_all([old_roster, latest_roster])
+    db_session.flush()
+
+    db_session.add(
+        RosterEntry(
+            roster_id=latest_roster.id,
+            employee_id=employee1.id,
+            work_date=date(year, 1, 5),
+            brand_process_id=brand_process.id,
+            status="Assigned",
+        )
+    )
+    db_session.flush()
+
+    client = _client(db_session)
+    try:
+        response = client.get(
+            "/api/v1/rosters",
+            params={"year": year, "month": 1},
+        )
+    finally:
+        app.dependency_overrides.pop(get_db, None)
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["roster_id"] == latest_roster.id
+    assert data["version"] == 2
+    assert data["status"] == "Draft"
+
+
+def test_get_monthly_roster_returns_null_when_missing(db_session):
+    year = _unused_year(db_session)
+
+    client = _client(db_session)
+    try:
+        response = client.get(
+            "/api/v1/rosters",
+            params={"year": year, "month": 1},
+        )
+    finally:
+        app.dependency_overrides.pop(get_db, None)
+
+    assert response.status_code == 200
+    assert response.json() is None
+
+
+def test_get_monthly_roster_returns_entry_and_issue_details(db_session):
+    employee1, employee2, brand_process = _create_edit_test_data(db_session)
+    year = _unused_year(db_session)
+
+    roster = Roster(
+        year=year, month=1, version=1, status="Draft"
+    )
+    db_session.add(roster)
+    db_session.flush()
+
+    entry = RosterEntry(
+        roster_id=roster.id,
+        employee_id=employee1.id,
+        work_date=date(year, 1, 5),
+        brand_process_id=brand_process.id,
+        status="Assigned",
+    )
+    db_session.add(entry)
+    db_session.flush()
+
+    issue = ValidationIssue(
+        roster_id=roster.id,
+        roster_entry_id=entry.id,
+        issue_type="TEST_ISSUE",
+        severity="Warning",
+        message="Test validation warning.",
+        is_resolved=False,
+    )
+    db_session.add(issue)
+    db_session.flush()
+
+    client = _client(db_session)
+    try:
+        response = client.get(
+            "/api/v1/rosters",
+            params={"year": year, "month": 1},
+        )
+    finally:
+        app.dependency_overrides.pop(get_db, None)
+
+    assert response.status_code == 200
+    data = response.json()
+
+    assert len(data["entries"]) == 1
+    assert data["entries"][0]["employee_name"] == employee1.name
+    assert data["entries"][0]["brand_name"] == brand_process.brand.name
+    assert data["entries"][0]["process_name"] == brand_process.process.name
+
+    assert len(data["issues"]) == 1
+    assert data["issues"][0]["issue_type"] == "TEST_ISSUE"
+    assert data["issues"][0]["message"] == "Test validation warning."

@@ -5,6 +5,8 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.models import BrandProcess, Employee, PublicHoliday, Roster
+from sqlalchemy.orm import joinedload, selectinload
+from app.models import RosterEntry, ValidationIssue
 
 
 def list_active_employees(db: Session) -> list[Employee]:
@@ -73,3 +75,33 @@ def get_rosters_for_period(
 def try_lock_roster_period(db: Session, *, year: int, month: int) -> bool:
     statement = select(func.pg_try_advisory_xact_lock(year, month))
     return bool(db.scalar(statement))
+
+def get_latest_roster_for_period(
+    db: Session,
+    *,
+    year: int,
+    month: int,
+) -> Roster | None:
+    statement = (
+        select(Roster)
+        .where(
+            Roster.year == year,
+            Roster.month == month,
+            Roster.status != "Superseded",
+        )
+        .options(
+            selectinload(Roster.entries)
+            .joinedload(RosterEntry.employee),
+            selectinload(Roster.entries)
+            .joinedload(RosterEntry.brand_process)
+            .joinedload(BrandProcess.brand),
+            selectinload(Roster.entries)
+            .joinedload(RosterEntry.brand_process)
+            .joinedload(BrandProcess.process),
+            selectinload(Roster.validation_issues),
+        )
+        .order_by(Roster.version.desc())
+        .limit(1)
+    )
+
+    return db.scalars(statement).unique().one_or_none()

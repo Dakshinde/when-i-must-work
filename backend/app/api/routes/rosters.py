@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status, Query
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -16,6 +16,9 @@ from app.schemas.roster import (
     RosterGenerationResponse,
     RosterValidationResponse,
     RosterValidationSummary,
+    RosterDetailResponse,
+    RosterEntryOut,
+    RosterIssueOut,
 )
 from app.services.scheduling.roster_generation import (
     PublishedRosterError,
@@ -27,9 +30,73 @@ from app.services.scheduling.roster_validation import (
     validate_roster,
 )
 from datetime import datetime, timezone
+from app.repositories.roster_repository import get_latest_roster_for_period
 
 router = APIRouter(prefix="/api/v1/rosters", tags=["rosters"])
 
+@router.get(
+    "",
+    response_model=RosterDetailResponse | None,
+)
+def get_monthly_roster(
+    year: int = Query(gt=0, le=9999),
+    month: int = Query(ge=1, le=12),
+    db: Session = Depends(get_db),
+):
+    roster = get_latest_roster_for_period(
+        db,
+        year=year,
+        month=month,
+    )
+
+    if roster is None:
+        return None
+
+    entries = []
+
+    for entry in roster.entries:
+        brand_process = entry.brand_process
+
+        entries.append(
+            RosterEntryOut(
+                id=entry.id,
+                employee_id=entry.employee_id,
+                employee_name=entry.employee.name,
+                work_date=entry.work_date,
+                brand_process_id=entry.brand_process_id,
+                brand_name=(
+                    brand_process.brand.name
+                    if brand_process else None
+                ),
+                process_name=(
+                    brand_process.process.name
+                    if brand_process else None
+                ),
+                status=entry.status,
+            )
+        )
+
+    issues = [
+        RosterIssueOut(
+            id=issue.id,
+            roster_entry_id=issue.roster_entry_id,
+            issue_type=issue.issue_type,
+            severity=issue.severity,
+            message=issue.message,
+            is_resolved=issue.is_resolved,
+        )
+        for issue in roster.validation_issues
+    ]
+
+    return RosterDetailResponse(
+        roster_id=roster.id,
+        year=roster.year,
+        month=roster.month,
+        version=roster.version,
+        status=roster.status,
+        entries=entries,
+        issues=issues,
+    )
 
 @router.post(
     "/generate",
