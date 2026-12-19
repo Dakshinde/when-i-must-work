@@ -26,3 +26,4 @@ __pycache__/
 .pytest_cache/
 node_modules/
 dist/
+stitch_when_i_must_work_roster/
