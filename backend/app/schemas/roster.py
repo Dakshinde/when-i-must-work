@@ -34,3 +34,7 @@ class RosterValidationResponse(BaseModel):
     status: str
     validation_status: Literal["HAS_ISSUES", "NO_ISSUES"]
     summary: RosterValidationSummary
+
+class RosterEntryUpdateRequest(BaseModel):
+    employee_id: int = Field(gt=0)
+    brand_process_id: int = Field(gt=0)

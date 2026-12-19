@@ -1,12 +1,23 @@
+from datetime import date
+
 from fastapi.testclient import TestClient
+
+from app.models import ValidationIssue
 
 from app.db.database import get_db
 from app.main import app
-from app.models import Roster, RosterEntry
+from app.models import (
+    Brand,
+    BrandProcess,
+    Employee,
+    Pod,
+    Process,
+    Roster,
+    RosterEntry,
+)
 from app.services.scheduling.roster_generation import (
     RosterGenerationInProgressError,
 )
-from app.models import BrandProcess, Roster, RosterEntry
 
 def _client(db_session):
     def override():
@@ -49,6 +60,7 @@ def test_generate_roster_api_returns_version_and_generation_summary(db_session):
 
 def test_generate_roster_api_rejects_published_period(db_session):
     year = _unused_year(db_session)
+
     published = Roster(year=year, month=1, version=1, status="Published")
     db_session.add(published)
     db_session.flush()
@@ -144,6 +156,8 @@ def test_validate_roster_api_returns_404_for_missing_roster(db_session):
 def test_validate_roster_api_rejects_published_roster(db_session):
     year = _unused_year(db_session)
 
+
+
     roster = Roster(
         year=year,
         month=1,
@@ -157,6 +171,276 @@ def test_validate_roster_api_rejects_published_roster(db_session):
     try:
         response = client.post(
             f"/api/v1/rosters/{roster.id}/validate"
+        )
+    finally:
+        app.dependency_overrides.pop(get_db, None)
+
+    assert response.status_code == 409
+
+def _create_edit_test_data(db_session):
+    employee1 = Employee(
+        employee_code="EDIT001",
+        name="Edit Employee One",
+        is_active=False,
+    )
+    db_session.add(employee1)
+    db_session.flush()
+
+    pod = Pod(
+        name="Edit Test Pod",
+        lead_employee_id=employee1.id,
+    )
+    db_session.add(pod)
+    db_session.flush()
+
+    employee1.pod_id = pod.id
+    employee1.is_active = True
+
+    employee2 = Employee(
+        employee_code="EDIT002",
+        name="Edit Employee Two",
+        pod_id=pod.id,
+        is_active=True,
+    )
+
+    brand = Brand(name="Edit Test Brand")
+    process = Process(code="EDT", name="Edit Test Process")
+
+    db_session.add_all([employee2, brand, process])
+    db_session.flush()
+
+    brand_process = BrandProcess(
+        brand_id=brand.id,
+        process_id=process.id,
+        min_staff=1,
+    )
+    db_session.add(brand_process)
+    db_session.flush()
+
+    return employee1, employee2, brand_process
+
+def test_update_roster_entry_successfully(db_session):
+    employee1, employee2, brand_process = _create_edit_test_data(db_session)
+
+    roster = Roster(
+        year=_unused_year(db_session),
+        month=1,
+        version=1,
+        status="Validated",
+    )
+    db_session.add(roster)
+    db_session.flush()
+
+    entry = RosterEntry(
+        roster_id=roster.id,
+        employee_id=employee1.id,
+        work_date=date(2027, 1, 4),
+        brand_process_id=brand_process.id,
+        status="Assigned",
+    )
+    db_session.add(entry)
+    db_session.flush()
+
+    client = _client(db_session)
+    try:
+        response = client.patch(
+            f"/api/v1/rosters/{roster.id}/entries/{entry.id}",
+            json={
+                "employee_id": employee2.id,
+                "brand_process_id": brand_process.id,
+            },
+        )
+    finally:
+        app.dependency_overrides.pop(get_db, None)
+
+    assert response.status_code == 200
+    assert response.json()["employee_id"] == employee2.id
+    assert response.json()["roster_status"] == "Draft"
+
+
+def test_update_roster_entry_returns_404(db_session):
+    roster = Roster(
+        year=_unused_year(db_session),
+        month=1,
+        version=1,
+        status="Draft",
+    )
+    db_session.add(roster)
+    db_session.flush()
+
+    client = _client(db_session)
+    try:
+        response = client.patch(
+            f"/api/v1/rosters/{roster.id}/entries/999999999",
+            json={"employee_id": 1, "brand_process_id": 1},
+        )
+    finally:
+        app.dependency_overrides.pop(get_db, None)
+
+    assert response.status_code == 404
+
+
+def test_update_roster_entry_rejects_published_roster(db_session):
+    employee1, employee2, brand_process = _create_edit_test_data(db_session)
+
+    roster = Roster(
+        year=_unused_year(db_session),
+        month=1,
+        version=1,
+        status="Published",
+    )
+    db_session.add(roster)
+    db_session.flush()
+
+    entry = RosterEntry(
+        roster_id=roster.id,
+        employee_id=employee1.id,
+        work_date=date(2027, 1, 4),
+        brand_process_id=brand_process.id,
+        status="Assigned",
+    )
+    db_session.add(entry)
+    db_session.flush()
+
+    client = _client(db_session)
+    try:
+        response = client.patch(
+            f"/api/v1/rosters/{roster.id}/entries/{entry.id}",
+            json={
+                "employee_id": employee2.id,
+                "brand_process_id": brand_process.id,
+            },
+        )
+    finally:
+        app.dependency_overrides.pop(get_db, None)
+
+    assert response.status_code == 409
+
+
+def test_update_roster_entry_rejects_duplicate_employee_date(db_session):
+    employee1, employee2, brand_process = _create_edit_test_data(db_session)
+
+    roster = Roster(
+        year=_unused_year(db_session),
+        month=1,
+        version=1,
+        status="Draft",
+    )
+    db_session.add(roster)
+    db_session.flush()
+
+
+    entry1 = RosterEntry(
+        roster_id=roster.id,
+        employee_id=employee1.id,
+        work_date=date(2027, 1, 4),
+        brand_process_id=brand_process.id,
+        status="Assigned",
+    )
+
+    entry2 = RosterEntry(
+        roster_id=roster.id,
+        employee_id=employee2.id,
+        work_date=date(2027, 1, 4),
+        brand_process_id=brand_process.id,
+        status="Assigned",
+    )
+
+    db_session.add_all([entry1, entry2])
+    db_session.flush()
+
+    client = _client(db_session)
+    try:
+        response = client.patch(
+            f"/api/v1/rosters/{roster.id}/entries/{entry1.id}",
+            json={
+                "employee_id": employee2.id,
+                "brand_process_id": brand_process.id,
+            },
+        )
+    finally:
+        app.dependency_overrides.pop(get_db, None)
+
+    assert response.status_code == 409
+
+def test_publish_validated_roster_successfully(db_session):
+    roster = Roster(
+        year=_unused_year(db_session),
+        month=1,
+        version=1,
+        status="Validated",
+    )
+    db_session.add(roster)
+    db_session.flush()
+
+    client = _client(db_session)
+    try:
+        response = client.post(
+            f"/api/v1/rosters/{roster.id}/publish"
+        )
+    finally:
+        app.dependency_overrides.pop(get_db, None)
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "Published"
+    assert response.json()["published_at"] is not None
+
+
+def test_publish_roster_returns_404(db_session):
+    client = _client(db_session)
+    try:
+        response = client.post("/api/v1/rosters/999999999/publish")
+    finally:
+        app.dependency_overrides.pop(get_db, None)
+
+    assert response.status_code == 404
+
+
+def test_publish_draft_roster_returns_409(db_session):
+    roster = Roster(
+        year=_unused_year(db_session),
+        month=1,
+        version=1,
+        status="Draft",
+    )
+    db_session.add(roster)
+    db_session.flush()
+
+    client = _client(db_session)
+    try:
+        response = client.post(
+            f"/api/v1/rosters/{roster.id}/publish"
+        )
+    finally:
+        app.dependency_overrides.pop(get_db, None)
+
+    assert response.status_code == 409
+
+
+def test_publish_roster_with_unresolved_error_returns_409(db_session):
+    roster = Roster(
+        year=_unused_year(db_session),
+        month=1,
+        version=1,
+        status="Validated",
+    )
+    db_session.add(roster)
+    db_session.flush()
+
+    issue = ValidationIssue(
+        roster_id=roster.id,
+        issue_type="TEST_ERROR",
+        severity="Error",
+        message="Test unresolved validation error.",
+        is_resolved=False,
+    )
+    db_session.add(issue)
+    db_session.flush()
+
+    client = _client(db_session)
+    try:
+        response = client.post(
+            f"/api/v1/rosters/{roster.id}/publish"
         )
     finally:
         app.dependency_overrides.pop(get_db, None)
