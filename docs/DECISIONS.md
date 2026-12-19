@@ -167,21 +167,58 @@ A roster with unresolved mandatory conflicts cannot be marked Validated or Publi
 
 If a manager edits a validated roster, it returns to Draft and must be validated again.
 
+
+## 12. Manual roster editing
+
+**Status: Confirmed**
+
+1. The Operations Manager can change an employee's daily brand-process assignment.
+2. A manual change can be saved even if it creates a scheduling conflict or coverage gap.
+3. After a change, the roster is revalidated.
+4. If mandatory conflicts remain, the roster is Draft and those issues are shown to the manager.
+5. A roster with unresolved mandatory conflicts cannot be Validated or Published.
+
+## 13. Weekly-off allocation
+
+**Status: Confirmed**
+
+1. The scheduling engine handles weekly-off allocation during monthly roster generation.
+2. It must respect each employee's configured weekly-off rule; Sunday is the common/default day, not a universal assumption.
+3. It should try to maintain required brand-process coverage while applying those rules.
+4. It must not silently override an employee's weekly off to hide a coverage gap.
+5. If the rules cannot all be satisfied, the system flags the resulting gap for the Operations Manager.
+
+## 14. Minimum staffing
+
+**Status: Confirmed — MVP simplification**
+
+1. Each active brand-process combination has one fixed minimum staffing number.
+2. That number applies on every day the brand-process is operating.
+3. Different staffing numbers by weekday, weekend or individual date are excluded from the MVP.
+
+**Assessment trade-off:** The assessment mentions minimum staffing requirements on specific days. The fixed minimum is a deliberate MVP simplification and should be documented as a limitation.
+
+## 15. Scheduling employees with multiple assignments
+
+**Status: Confirmed — simplified approach**
+
+1. The generator considers employees who are available and have a valid assignment on that date.
+2. It assigns each employee to no more than one brand-process per day.
+3. It allocates available employees to operating brand-process combinations that still need coverage.
+4. The initial scheduler will use straightforward, deterministic rules; complex priority scoring and optimisation are out of scope.
+5. Any remaining coverage gaps are reported for the Operations Manager to resolve.
+
 ---
 
-# Decisions still to be made
+# Remaining product decisions
 
-The following topics remain open. They must not be treated as confirmed requirements until agreed.
+These topics are intentionally deferred until the basic data model and first working flow are established. They are not blockers to beginning implementation.
 
-| Decision | Topic | What needs to be decided |
-|---|---|---|
-| 12 | Manual roster editing | How a manager changes an employee's daily assignment and how invalid edits are handled |
-| 13 | Weekly-off allocation | Whether the generator automatically distributes weekly offs and what constraints apply |
-| 14 | Minimum staffing | Whether minimum staffing is constant or can vary by day |
-| 15 | Employee scheduling edge cases | How to choose between multiple valid assignments and how to handle employees with no valid assignment on a date |
-| 16 | Dashboard and views | The information shown in company-wide, pod, brand, process and employee views |
-| 17 | Historical records | What roster versions and edit history must be retained |
-| 18 | Final data model | Confirm entities, fields, relationships and constraints after the preceding decisions |
+| Topic | Current direction |
+|---|---|
+| Dashboard and views | Proposed: one operations dashboard with today's employee roster, coverage indicators and filters/views for company, pod, brand, process and employee. Finalise during UI design. |
+| Historical records | Preserve published rosters and roster entries; decide the minimum edit/audit history needed during data modelling. |
+| Final data model | Define entities, fields, relationships and constraints before implementing database models. |
 
 ## Agreed product direction
 
