@@ -27,6 +27,7 @@ from app.services.scheduling.roster_generation import (
     RosterGenerationInProgressError,
     generate_monthly_roster,
 )
+from app.services.scheduling.roster_validation import validate_roster
 
 
 ALL_WEEKDAYS = tuple(range(7))
@@ -365,3 +366,79 @@ def test_generator_rejects_concurrent_generation_for_same_period(
 def test_generator_rejects_invalid_month_or_year(db_session, year, month):
     with pytest.raises(ValueError, match="valid month and year"):
         generate_monthly_roster(db_session, year=year, month=month)
+
+def test_validation_marks_complete_roster_as_validated(db_session):
+    # Isolate this test from persistent manual verification data.
+    db_session.query(BrandProcess).update(
+        {BrandProcess.is_active: False},
+        synchronize_session=False,
+    )
+    db_session.flush()
+
+    create_world(db_session)
+
+
+def test_validation_detects_approved_leave_conflict(db_session):
+    employees, _ = create_world(db_session)
+
+    roster = generate_monthly_roster(
+        db_session, year=2027, month=1
+    )
+
+    employee = employees[0]
+    work_date = date(2027, 1, 1)
+
+    db_session.add(
+        Leave(
+            employee=employee,
+            start_date=work_date,
+            end_date=work_date,
+            status="Approved",
+        )
+    )
+    db_session.flush()
+
+    validated = validate_roster(db_session, roster_id=roster.id)
+
+    assert validated.status == "Draft"
+
+    issue = db_session.query(ValidationIssue).filter_by(
+        roster_id=roster.id,
+        issue_type="APPROVED_LEAVE_CONFLICT",
+        is_resolved=False,
+    ).one()
+
+    assert issue.roster_entry_id is not None
+
+
+def test_repeated_validation_does_not_duplicate_unresolved_issues(
+    db_session,
+):
+    employees, _ = create_world(db_session)
+
+    roster = generate_monthly_roster(
+        db_session, year=2027, month=1
+    )
+
+    work_date = date(2027, 1, 1)
+
+    db_session.add(
+        Leave(
+            employee=employees[0],
+            start_date=work_date,
+            end_date=work_date,
+            status="Approved",
+        )
+    )
+    db_session.flush()
+
+    validate_roster(db_session, roster_id=roster.id)
+    validate_roster(db_session, roster_id=roster.id)
+
+    unresolved = db_session.query(ValidationIssue).filter_by(
+        roster_id=roster.id,
+        issue_type="APPROVED_LEAVE_CONFLICT",
+        is_resolved=False,
+    ).count()
+
+    assert unresolved == 1

@@ -22,3 +22,15 @@ class RosterGenerationResponse(BaseModel):
     status: str
     validation_status: Literal["HAS_ISSUES", "NO_ISSUES"]
     summary: RosterGenerationSummary
+
+class RosterValidationSummary(BaseModel):
+    total_issues: int
+    unresolved_errors: int
+    coverage_gaps: int
+
+
+class RosterValidationResponse(BaseModel):
+    roster_id: int
+    status: str
+    validation_status: Literal["HAS_ISSUES", "NO_ISSUES"]
+    summary: RosterValidationSummary

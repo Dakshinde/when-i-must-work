@@ -6,7 +6,7 @@ from app.models import Roster, RosterEntry
 from app.services.scheduling.roster_generation import (
     RosterGenerationInProgressError,
 )
-
+from app.models import BrandProcess, Roster, RosterEntry
 
 def _client(db_session):
     def override():
@@ -99,3 +99,66 @@ def test_generate_roster_api_rejects_invalid_month():
     )
 
     assert response.status_code == 422
+
+def test_validate_roster_api_marks_clean_roster_as_validated(db_session):
+    year = _unused_year(db_session)
+
+    # Isolate the test from persistent manual verification data.
+    db_session.query(BrandProcess).update(
+        {BrandProcess.is_active: False},
+        synchronize_session=False,
+    )
+
+    roster = Roster(
+        year=year,
+        month=1,
+        version=1,
+        status="Draft",
+    )
+    db_session.add(roster)
+    db_session.flush()
+
+    client = _client(db_session)
+    try:
+        response = client.post(
+            f"/api/v1/rosters/{roster.id}/validate"
+        )
+    finally:
+        app.dependency_overrides.pop(get_db, None)
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "Validated"
+    assert response.json()["validation_status"] == "NO_ISSUES"
+
+
+def test_validate_roster_api_returns_404_for_missing_roster(db_session):
+    client = _client(db_session)
+    try:
+        response = client.post("/api/v1/rosters/999999999/validate")
+    finally:
+        app.dependency_overrides.pop(get_db, None)
+
+    assert response.status_code == 404
+
+
+def test_validate_roster_api_rejects_published_roster(db_session):
+    year = _unused_year(db_session)
+
+    roster = Roster(
+        year=year,
+        month=1,
+        version=1,
+        status="Published",
+    )
+    db_session.add(roster)
+    db_session.flush()
+
+    client = _client(db_session)
+    try:
+        response = client.post(
+            f"/api/v1/rosters/{roster.id}/validate"
+        )
+    finally:
+        app.dependency_overrides.pop(get_db, None)
+
+    assert response.status_code == 409
