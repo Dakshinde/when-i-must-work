@@ -2,6 +2,9 @@ import { useEffect, useMemo, useState } from 'react'
 import { apiGet, apiPost, apiPatch } from '../services/api.js'
 import { PageHeading } from '../components/common/ui.jsx'
 import './RosterPage.css'
+import RosterActionBar from '../components/roster/RosterActionBar.jsx'
+import Toast from '../components/common/Toast.jsx'
+
 const brands=['boAt','Mamaearth','Noise','Lenskart','The Souled Store','Wakefit','SUGAR Cosmetics','Minimalist']
 const processColors={CS:'cs',ACC:'acc',RET:'ret',NDR:'ndr'}
 const states=['ASSIGNED','OFF','LEAVE','HOLIDAY','GAP','UNASSIGNED']
@@ -51,7 +54,46 @@ function mapRosterToSchedule(roster) {
   return schedule
 }
 
-function RosterToolbar({year,month,setYear,setMonth,view,setView,pod,setPod,validation,onGenerate,onPublish}){return <section className="roster-toolbar"><div className="roster-controls"><select aria-label="Month selector" value={month} onChange={e=>setMonth(Number(e.target.value))}>{monthNames.map((name,i)=><option value={i} key={name}>{name}</option>)}</select><select aria-label="Year selector" value={year} onChange={e=>setYear(Number(e.target.value))}>{[2026,2027].map(y=><option key={y}>{y}</option>)}</select><div className="view-switch" role="group" aria-label="View selector"><button className={view==='monthly'?'selected':''} onClick={()=>setView('monthly')}>Monthly</button><button className={view==='weekly'?'selected':''} onClick={()=>setView('weekly')}>Weekly</button></div><select aria-label="Filter by Pod" value={pod} onChange={e=>setPod(e.target.value)}><option value="all">All Pods (32)</option>{['Alpha','Beta','Gamma','Delta'].map(name=><option key={name} value={`Pod ${name}`}>Pod {name} (8)</option>)}</select></div><div className="roster-actions"><span className={`validation-pill ${validation.valid?'is-valid':'has-gaps'}`}><i/>{validation.valid?'Roster Valid':`${validation.gaps} Coverage Gaps`}</span><button className="secondary-action" onClick={onGenerate}><span className="material-symbols-outlined">auto_awesome</span>Generate Roster</button><button className="publish-action" onClick={onPublish}><span className="material-symbols-outlined">publish</span>Publish</button></div></section>}
+function RosterToolbar({
+  year, month, setYear, setMonth,
+  view, setView, pod, setPod, onGenerate
+}) {
+  return (
+    <section className="roster-toolbar">
+      <div className="roster-controls">
+        <select aria-label="Month selector" value={month} onChange={e => setMonth(Number(e.target.value))}>
+          {monthNames.map((name, i) => (
+            <option value={i} key={name}>{name}</option>
+          ))}
+        </select>
+
+        <select aria-label="Year selector" value={year} onChange={e => setYear(Number(e.target.value))}>
+          {[2026, 2027].map(y => <option key={y}>{y}</option>)}
+        </select>
+
+        <div className="view-switch" role="group" aria-label="View selector">
+          <button className={view === 'monthly' ? 'selected' : ''} onClick={() => setView('monthly')}>Monthly</button>
+          <button className={view === 'weekly' ? 'selected' : ''} onClick={() => setView('weekly')}>Weekly</button>
+        </div>
+
+        <select aria-label="Filter by Pod" value={pod} onChange={e => setPod(e.target.value)}>
+          <option value="all">All Pods (32)</option>
+          {['Alpha', 'Beta', 'Gamma', 'Delta'].map(name => (
+            <option key={name} value={`Pod ${name}`}>Pod {name} (8)</option>
+          ))}
+        </select>
+      </div>
+
+      <div className="roster-actions">
+        <button className="secondary-action" onClick={onGenerate}>
+          <span className="material-symbols-outlined">auto_awesome</span>
+          Generate Roster
+        </button>
+      </div>
+    </section>
+  )
+}
+
 function RosterLegend(){return <section className="roster-legend"><div><b>Brands:</b>{brands.map(name=><span key={name} className={`legend-brand brand-${name.toLowerCase().replaceAll(' ','-')}`}>{name.toUpperCase()}</span>)}</div><div><b>Process:</b>{Object.entries(processColors).map(([name,cls])=><span key={name} className="legend-process"><i className={`process-dot ${cls}`}/>{name}</span>)}</div><div className="state-legend"><span><i className="off-state"/>Off</span><span><i className="leave-state"/>Leave</span><span><i className="holiday-state"/>Holiday</span><span><i className="gap-state"/>Gap</span><span><i className="unassigned-state"/>Unassigned</span></div></section>}
 function RosterDateHeader({day,year,month}){const date=new Date(year,month,day);const today=year===2026&&month===11&&day===18;const holiday=day===25;return <th className={`roster-date${today?' today':''}${holiday?' public-holiday':''}`}><span>{date.toLocaleDateString('en',{weekday:'short'}).toUpperCase()}</span><b>{day}</b>{(day===18||day===21)&&<i className="gap-marker" title="Coverage gap"/>}</th>}
 function RosterEmployeeCell({employee}){return <th scope="row" className="roster-employee"><b>{employee.name}</b><span>{employee.pod}</span></th>}
@@ -149,7 +191,7 @@ export default function RosterPage() {
 
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
-  const [message, setMessage] = useState('')
+  const [toast, setToast] = useState(null)
 
   async function loadRoster() {
     setLoading(true)
@@ -211,51 +253,86 @@ export default function RosterPage() {
     setMonth(date.getMonth())
   }
 
+
   async function generateRoster() {
-    try {
-      setMessage('')
-      const result = await apiPost('/rosters/generate', { year, month: month + 1 })
-      setMessage(`Roster version ${result.version} generated successfully.`)
-      await loadRoster()
-    } catch (requestError) {
-      setMessage(requestError.message)
-    }
+  try {
+    const result = await apiPost('/rosters/generate', {
+      year,
+      month: month + 1,
+    })
+
+    setToast({
+      type: 'success',
+      message: `Roster version ${result.version} generated successfully.`,
+    })
+
+    await loadRoster()
+  } catch (requestError) {
+    setToast({
+      type: 'error',
+      message: requestError.message,
+    })
+  }
+}
+
+async function validateCurrentRoster() {
+  if (!roster) return
+
+  try {
+    const result = await apiPost(
+      `/rosters/${roster.roster_id}/validate`
+    )
+
+    setToast({
+      type: result.summary.unresolved_errors ? 'warning' : 'success',
+      message: result.summary.unresolved_errors
+        ? `Validation found ${result.summary.unresolved_errors} unresolved errors.`
+        : 'Roster validation successful.',
+    })
+
+    await loadRoster()
+  } catch (requestError) {
+    setToast({
+      type: 'error',
+      message: requestError.message,
+    })
+  }
+}
+
+async function publish() {
+  if (!roster) {
+    setToast({
+      type: 'warning',
+      message: 'Generate a roster before publishing.',
+    })
+    return
   }
 
-  async function validateCurrentRoster() {
-    if (!roster) return
+  try {
+    const result = await apiPost(
+      `/rosters/${roster.roster_id}/publish`
+    )
 
-    try {
-      const result = await apiPost(`/rosters/${roster.roster_id}/validate`)
-      setMessage(
-        result.summary.unresolved_errors
-          ? `Validation found ${result.summary.unresolved_errors} unresolved errors.`
-          : 'Roster validation successful.'
-      )
-      await loadRoster()
-    } catch (requestError) {
-      setMessage(requestError.message)
-    }
+    setToast({
+      type: 'success',
+      message: `Roster version ${result.version} published successfully.`,
+    })
+
+    await loadRoster()
+  } catch (requestError) {
+    setToast({
+      type: 'error',
+      message: requestError.message,
+    })
   }
+}
 
-  async function publish() {
-    if (!roster) {
-      setMessage('Generate a roster before publishing.')
-      return
-    }
-
-    try {
-      const result = await apiPost(`/rosters/${roster.roster_id}/publish`)
-      setMessage(`Roster version ${result.version} published successfully.`)
-      await loadRoster()
-    } catch (requestError) {
-      setMessage(requestError.message)
-    }
-  }
-
-  async function saveEntry(brandProcessId) {
+async function saveEntry(brandProcessId) {
   if (!edit?.entry?.entryId) {
-    setMessage('Roster entry not found.')
+    setToast({
+      type: 'error',
+      message: 'Roster entry not found.',
+    })
     return
   }
 
@@ -269,12 +346,21 @@ export default function RosterPage() {
     )
 
     setEdit(null)
-    setMessage('Assignment updated successfully.')
+
+    setToast({
+      type: 'success',
+      message: 'Assignment updated successfully.',
+    })
+
     await loadRoster()
   } catch (requestError) {
-    setMessage(requestError.message || 'Unable to update assignment.')
+    setToast({
+      type: 'error',
+      message: requestError.message || 'Unable to update assignment.',
+    })
   }
 }
+
 
   return (
     <main className="page-content roster-page">
@@ -305,9 +391,9 @@ export default function RosterPage() {
             setView={setView}
             pod={pod}
             setPod={setPod}
-            validation={validation}
+
             onGenerate={generateRoster}
-            onPublish={publish}
+
           />
 
           <RosterLegend />
@@ -348,12 +434,18 @@ export default function RosterPage() {
         </>
       )}
 
-      {message && (
-        <div className="roster-message" role="status">
-          {message}
-          <button onClick={() => setMessage('')}>Dismiss</button>
-        </div>
-      )}
+
+      <RosterActionBar
+        roster={roster}
+        validation={validation}
+        onValidate={validateCurrentRoster}
+        onPublish={publish}
+      />
+
+      <Toast
+        toast={toast}
+        onDismiss={() => setToast(null)}
+      />
 
       <RosterEditDialog
       edit={edit}
